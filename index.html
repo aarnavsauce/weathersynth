@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WeatherSynth - Live Meteorological Audio</title>
+  <title>WeatherSynth — Live Meteorological Audio</title>
   <style>
     :root {
       --bg: #0b0e14;
@@ -73,7 +73,7 @@
     button {
       cursor: pointer;
       font-weight: 600;
-      transition: border-color 0.15s, background 0.15s;
+      transition: border-color 0.15s, background 0.15s, color 0.15s;
     }
     button:hover:not(:disabled) { border-color: var(--accent); }
     button.primary {
@@ -87,6 +87,11 @@
     }
     button.now-btn:hover:not(:disabled) {
       background: rgba(255, 123, 114, 0.12);
+    }
+    button.cycle-active {
+      background: rgba(63, 185, 80, 0.16);
+      border-color: var(--rain);
+      color: var(--rain);
     }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .status-bar {
@@ -176,14 +181,14 @@
     <div class="controls">
       <input id="cityInput" type="text" value="Boston" placeholder="Enter city (e.g. Reykjavik, Mumbai, Tokyo)..." />
       <button id="fetchBtn">Load Weather</button>
-      <select id="speedSelect" title="Sonification Mode / Speed">
-        <option value="now" selected>Soundscape for Now (Live)</option>
-        <option value="2500">48h Timeline: 1 hr = 2.5s (Meditative)</option>
-        <option value="1200">48h Timeline: 1 hr = 1.2s (Moderate)</option>
-        <option value="500">48h Timeline: 1 hr = 0.5s (Fast Scan)</option>
-      </select>
-      <button id="nowBtn" class="now-btn" title="Snap cursor to current local time">Jump to Now</button>
+      <button id="nowBtn" class="now-btn" title="Snap to live current local weather">Jump to Now</button>
       <button id="playBtn" class="primary" disabled>Initializing DSP...</button>
+      <button id="cycleBtn" title="Toggle automatic hour-by-hour progression">Cycle: Off</button>
+      <select id="speedSelect" title="Cycle Step Speed">
+        <option value="2500" selected>2.5s / hr</option>
+        <option value="1200">1.2s / hr</option>
+        <option value="500">0.5s / hr</option>
+      </select>
     </div>
 
     <div class="status-bar">
@@ -226,7 +231,7 @@
 
     <div class="chart-panel">
       <div class="chart-header">
-        <span>48-Hour Normalized Feature Stream (Click timeline to scrub)</span>
+        <span>48-Hour Normalized Feature Stream (Click anywhere to audition that hour)</span>
         <div class="legend">
           <span style="color: var(--now);">│ Now</span>
           <span style="color: var(--warm);">● Temp</span>
@@ -258,13 +263,15 @@
     const audioContext = new AudioContext();
     let compiledPatch = null;
     let webpdNode = null;
-    let isPlaying = false;
+    let isAudioPlaying = false;
+    let isCycling = false;
+    let isLiveNowPinned = true;
     let activeCity = 'Boston';
     let weatherFrames = [];
     let currentFrame = null;
     let nowIndex = 0;
     let currentIndex = 0;
-    let stepTimer = null;
+    let cycleTimer = null;
     let hourlySyncTimeout = null;
     let hourlySyncInterval = null;
 
@@ -272,6 +279,7 @@
     const fetchBtn = document.getElementById('fetchBtn');
     const nowBtn = document.getElementById('nowBtn');
     const playBtn = document.getElementById('playBtn');
+    const cycleBtn = document.getElementById('cycleBtn');
     const speedSelect = document.getElementById('speedSelect');
     const syncStatus = document.getElementById('syncStatus');
     const canvas = document.getElementById('timelineCanvas');
@@ -417,21 +425,38 @@
       document.getElementById('subStorm').textContent = `${raw.pressureHpa.toFixed(0)} hPa`;
     }
 
-    function applyNowMode() {
+    function jumpToLiveNow() {
       if (!currentFrame) return;
+      isLiveNowPinned = true;
       currentIndex = nowIndex;
-      renderTelemetry(currentFrame, 'NOW (Local Live)');
+      renderTelemetry(currentFrame, 'NOW (Live)');
       drawChart();
     }
 
-    function applyFrame(idx) {
+    function selectHourFrame(idx) {
       if (!weatherFrames.length) return;
+      isLiveNowPinned = false;
       currentIndex = idx % weatherFrames.length;
       const tag = currentIndex === nowIndex
         ? `Forecast [${currentIndex + 1}/${weatherFrames.length} • NOW]`
         : `Forecast [${currentIndex + 1}/${weatherFrames.length}]`;
       renderTelemetry(weatherFrames[currentIndex], tag);
       drawChart();
+    }
+
+    function setCycleState(enabled) {
+      isCycling = enabled;
+      clearInterval(cycleTimer);
+      cycleBtn.textContent = isCycling ? 'Cycle: On' : 'Cycle: Off';
+      cycleBtn.classList.toggle('cycle-active', isCycling);
+
+      if (isCycling) {
+        isLiveNowPinned = false;
+        const intervalMs = Number(speedSelect.value);
+        cycleTimer = setInterval(() => {
+          selectHourFrame(currentIndex + 1);
+        }, intervalMs);
+      }
     }
 
     function drawChart() {
@@ -503,28 +528,14 @@
       ctx.fillText(label, pillX + 5, 13);
       ctx.restore();
 
-      if (currentIndex !== nowIndex) {
+      if (!isLiveNowPinned) {
         const cursorX = (currentIndex / (weatherFrames.length - 1)) * w;
         ctx.strokeStyle = '#e6edf3';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.75;
         ctx.beginPath();
         ctx.moveTo(cursorX, topPad - 4);
         ctx.lineTo(cursorX, h);
         ctx.stroke();
-      }
-    }
-
-    function syncPlaybackMode() {
-      clearInterval(stepTimer);
-      if (speedSelect.value === 'now') {
-        applyNowMode();
-        return;
-      }
-      if (isPlaying) {
-        const intervalMs = Number(speedSelect.value);
-        stepTimer = setInterval(() => {
-          if (isPlaying) applyFrame(currentIndex + 1);
-        }, intervalMs);
       }
     }
 
@@ -541,11 +552,10 @@
         currentFrame = data.liveNow;
         nowIndex = data.nowIdx;
 
-        if (speedSelect.value === 'now') {
-          applyNowMode();
+        if (!forceRefresh || isLiveNowPinned) {
+          jumpToLiveNow();
         } else {
-          if (!forceRefresh) currentIndex = nowIndex;
-          applyFrame(currentIndex);
+          selectHourFrame(currentIndex);
         }
 
         const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -560,7 +570,6 @@
       }
     }
 
-    // Align automatic updates to the top of every hour (+15s buffer for Open-Meteo update)
     function scheduleHourlyRefresh() {
       clearTimeout(hourlySyncTimeout);
       clearInterval(hourlySyncInterval);
@@ -582,6 +591,13 @@
       }, msUntilNextHour);
     }
 
+    // 1. Jump to Now: snaps to live current time and stops cycling
+    nowBtn.onclick = () => {
+      setCycleState(false);
+      jumpToLiveNow();
+    };
+
+    // 2. Play / Pause Audio: strictly controls AudioContext playback
     playBtn.onclick = async () => {
       if (!webpdNode) {
         await audioContext.resume();
@@ -593,55 +609,48 @@
         webpdNode.connect(audioContext.destination);
       }
 
-      isPlaying = !isPlaying;
-      playBtn.textContent = isPlaying ? 'Pause Sonification' : 'Resume Sonification';
+      isAudioPlaying = !isAudioPlaying;
+      playBtn.textContent = isAudioPlaying ? 'Pause Audio' : 'Play Audio';
 
-      if (isPlaying) {
+      if (isAudioPlaying) {
         await audioContext.resume();
-        if (speedSelect.value === 'now') {
-          applyNowMode();
+        if (isLiveNowPinned) {
+          jumpToLiveNow();
         } else {
-          applyFrame(currentIndex);
-          syncPlaybackMode();
+          selectHourFrame(currentIndex);
         }
       } else {
-        clearInterval(stepTimer);
         await audioContext.suspend();
       }
     };
 
-    nowBtn.onclick = () => {
-      speedSelect.value = 'now';
-      syncPlaybackMode();
+    // 3. Cycle Toggle: explicitly enables/disables automatic timeline progression
+    cycleBtn.onclick = () => {
+      setCycleState(!isCycling);
+    };
+
+    speedSelect.onchange = () => {
+      if (isCycling) {
+        setCycleState(true);
+      }
+    };
+
+    // Timeline click: moves player to clicked hour and holds there unless Cycle is On
+    canvas.onclick = (e) => {
+      if (!weatherFrames.length) return;
+      const rect = canvas.getBoundingClientRect();
+      const ratio = clamp((e.clientX - rect.left) / rect.width);
+      const targetIdx = Math.round(ratio * (weatherFrames.length - 1));
+      selectHourFrame(targetIdx);
+      if (isCycling) {
+        setCycleState(true); // resets step timer from the newly clicked hour
+      }
     };
 
     fetchBtn.onclick = () => handleFetch({ forceRefresh: false });
     cityInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') handleFetch({ forceRefresh: false });
     });
-    speedSelect.onchange = () => {
-      if (speedSelect.value === 'now') {
-        syncPlaybackMode();
-      } else {
-        applyFrame(currentIndex);
-        syncPlaybackMode();
-      }
-    };
-    canvas.onclick = (e) => {
-      if (!weatherFrames.length) return;
-      const rect = canvas.getBoundingClientRect();
-      const ratio = clamp((e.clientX - rect.left) / rect.width);
-      const targetIdx = Math.round(ratio * (weatherFrames.length - 1));
-      if (targetIdx === nowIndex && speedSelect.value === 'now') {
-        applyNowMode();
-      } else {
-        if (speedSelect.value === 'now') {
-          speedSelect.value = '2500';
-        }
-        applyFrame(targetIdx);
-        syncPlaybackMode();
-      }
-    };
     window.addEventListener('resize', drawChart);
 
     (async () => {
@@ -649,7 +658,7 @@
       const res = await fetch('patch.wasm');
       compiledPatch = await res.arrayBuffer();
       playBtn.disabled = false;
-      playBtn.textContent = 'Start Sonification';
+      playBtn.textContent = 'Play Audio';
       await handleFetch({ forceRefresh: false });
       scheduleHourlyRefresh();
     })();

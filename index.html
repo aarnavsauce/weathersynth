@@ -328,7 +328,7 @@
         windKmh: hourly.wind_speed_10m[idx],
         precipPct: hourly.precipitation_probability[idx] ?? 0,
         humPct: hourly.relative_humidity_2m[idx] ?? 50,
-        pressureHpa: hourly.surface_pressure[idx] ?? 1013,
+        pressureHpa: hourly.pressure_msl[idx] ?? 1013,
         code: hourly.weather_code[idx] ?? 0,
       };
       return {
@@ -371,8 +371,8 @@
 
       const wxUrl =
         `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}` +
-        `&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,surface_pressure,wind_speed_10m` +
-        `&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,weather_code,surface_pressure,wind_speed_10m` +
+        `&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,pressure_msl,wind_speed_10m` +
+        `&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,weather_code,pressure_msl,wind_speed_10m` +
         `&forecast_days=2&timezone=auto`;
       const wxRes = await fetch(wxUrl);
       const wxData = await wxRes.json();
@@ -387,7 +387,7 @@
         windKmh: cur.wind_speed_10m,
         precipPct: cur.precipitation > 0 ? Math.max(75, fallbackPrecip) : fallbackPrecip,
         humPct: cur.relative_humidity_2m,
-        pressureHpa: cur.surface_pressure,
+        pressureHpa: cur.pressure_msl,
         code: cur.weather_code,
       };
 
